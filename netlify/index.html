@@ -211,37 +211,6 @@ async function requestSignInCode(email){
  }
  otpSentTo=email;
 }
-async function verifySignInCode(email,code){
- const config=await loadSupabaseConfig();
- if(!config||!config.url||!config.anonKey)throw new Error('Directory sign-in is not configured for this deployment yet.');
- let lastResult=null;let lastStatus=0;
- // GoTrue stores emailed codes as verify type "email"; older projects
- // expect "magiclink" — try both so either template/version works.
- for(const type of ['email','magiclink']){
-  let response;
-  try{
-   response=await fetch(`${config.url}/auth/v1/verify`,{
-    method:'POST',
-    headers:{'Content-Type':'application/json',apikey:config.anonKey},
-    body:JSON.stringify({type,email,token:code})
-   });
-  }catch{throw new Error('We could not reach the sign-in service. Check your connection and try again.')}
-  lastStatus=response.status;
-  lastResult=await response.json().catch(()=>({}));
-  if(response.ok){
-   writeAuthSession({access_token:lastResult.access_token,refresh_token:lastResult.refresh_token,expires_at:Date.now()+Number(lastResult.expires_in||3600)*1000,email:lastResult.user?.email||email});
-   otpSentTo='';
-   updateAuthButton();
-   return;
-  }
-  if(response.status===429)break;
- }
- const detail=`${lastResult?.msg||''} ${lastResult?.error_description||''} ${lastResult?.error_code||''}`;
- if(lastStatus===429)throw new Error('Too many sign-in attempts. Wait a few minutes and try again.');
- if(/expired/i.test(detail))throw new Error('That code has expired. Send a new one.');
- if(/invalid|does not match|not correct/i.test(detail))throw new Error('That code is not correct. Check the email and try again.');
- throw new Error('That code could not be verified. Send a new code and try again.');
-}
 function signOut(){
  writeAuthSession(null);
  editAccess=null;$('edit-profile').hidden=true;
@@ -271,8 +240,8 @@ function updateEditingControls(){
  if(edit)edit.hidden=!canEdit;
  const support=$('support-desk-link');
  if(support){
-  support.hidden=!canEdit;
-  if(canEdit)support.href=supportDeskHref();
+  support.hidden=!databaseOnline;
+  support.href=supportDeskHref();
  }
  const add=$('open-add-organisation');
  if(add&&canEdit)add.hidden=true;
@@ -317,12 +286,12 @@ function updateAuthButton(){
 }
 function ensureSignInDialog(){
  if($('signin-form'))return;
- document.body.insertAdjacentHTML('beforeend','<dialog id="signin-form"><div class="profile-topbar"><h2 class="profile-editor-title">Grantee sign in</h2><button id="signin-close" class="close" aria-label="Close sign-in" type="button">×</button></div><form id="signin-fields"><div class="editor-section"><p class="editor-note">Enter your email and we’ll send you a 6-digit sign-in code — or click the link in the email to sign in instantly. No password needed.</p></div><div class="editor-section"><label for="signin-email">Email<input id="signin-email" type="email" autocomplete="username" maxlength="254" required placeholder="name@organisation.org"></label></div><div class="editor-section" id="signin-code-row" hidden><label for="signin-code">Sign-in code<input id="signin-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="123456"></label></div><div class="editor-section"><div class="editor-status" id="signin-status"></div></div><div class="editor-section"><button class="editor-primary" type="submit" id="signin-submit">Email me a code</button></div></form></dialog>');
+ document.body.insertAdjacentHTML('beforeend','<dialog id="signin-form"><div class="profile-topbar"><h2 class="profile-editor-title">Grantee sign in</h2><button id="signin-close" class="close" aria-label="Close sign-in" type="button">×</button></div><form id="signin-fields"><div class="editor-section"><p class="editor-note">Enter your email and we’ll send you a sign-in link — click it in the email to sign in instantly. No password needed.</p></div><div class="editor-section"><label for="signin-email">Email<input id="signin-email" type="email" autocomplete="username" maxlength="254" required placeholder="name@organisation.org"></label></div><div class="editor-section"><div class="editor-status" id="signin-status"></div></div><div class="editor-section"><button class="editor-primary" type="submit" id="signin-submit">Email me a sign-in link</button></div></form></dialog>');
  $('signin-close').addEventListener('click',()=>$('signin-form').close());
  $('signin-email').addEventListener('input',()=>{
   if(otpSentTo&&$('signin-email').value.trim()!==otpSentTo){
-   otpSentTo='';$('signin-code-row').hidden=true;$('signin-code').value='';
-   $('signin-submit').textContent='Email me a code';
+   otpSentTo='';
+   $('signin-submit').textContent='Email me a sign-in link';
    setFormStatus('signin-status','','');
   }
  });
@@ -332,23 +301,10 @@ function ensureSignInDialog(){
   const email=$('signin-email').value.trim();
   button.disabled=true;
   try{
-   if($('signin-code-row').hidden){
-    setFormStatus('signin-status','Sending your sign-in code…','loading');
-    await requestSignInCode(email);
-    $('signin-code-row').hidden=false;
-    button.textContent='Verify code & sign in';
-    setFormStatus('signin-status',`Code sent to ${email}. Enter it below — or click the link in the email to sign in without a code.`,'success');
-    $('signin-code').focus();
-   }else{
-    const code=$('signin-code').value.trim();
-    if(!code){setFormStatus('signin-status','Enter the code from your email.','error');return}
-    setFormStatus('signin-status','Verifying…','loading');
-    await verifySignInCode(email,code);
-    setFormStatus('signin-status','','');
-    $('signin-form').close();
-    await initialiseEditAccess();
-    setAlert('app-alert',editAccess?'Signed in. Open your organisation profile and choose “Edit your organisation”.':'Signed in, but this account is not linked to an organisation yet. Ask DDISA to connect it.',editAccess?'info':'error');
-   }
+   setFormStatus('signin-status','Sending your sign-in link…','loading');
+   await requestSignInCode(email);
+   button.textContent='Resend sign-in link';
+   setFormStatus('signin-status',`Check your email — a sign-in link is on its way to ${email}. Click it to sign in.`,'success');
   }catch(error){
    setFormStatus('signin-status',error.message,'error');
   }finally{button.disabled=false}
@@ -356,8 +312,8 @@ function ensureSignInDialog(){
 }
 function openSignIn(){
  ensureSignInDialog();
- otpSentTo='';$('signin-code-row').hidden=true;$('signin-code').value='';
- $('signin-submit').textContent='Email me a code';
+ otpSentTo='';
+ $('signin-submit').textContent='Email me a sign-in link';
  setFormStatus('signin-status','','');
  $('signin-form').showModal();
  $('signin-email').focus();
@@ -1013,20 +969,18 @@ function parseOrgPagePath(){
  const match=/^\/org\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(location.pathname);
  return match?match[1]:'';
 }
-function profileMarkup(d,full=true){
+function profileMarkup(d){
  const resources=`<section class="resources"><h3>Additional Resources</h3>${Array.isArray(d.resources)&&d.resources.length?`<div class="resource-list">${d.resources.map(resource=>{let host='';try{host=new URL(resource.url).hostname.replace(/^www\./,'')}catch{}return `<a class="resource-card" href="${esc(resource.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(resource.title)}</strong>${resource.description?`<p>${esc(resource.description)}</p>`:''}<span>${esc(host||'Open resource')} ↗</span></a>`}).join('')}</div>`:'<div class="resource-empty"><span aria-hidden="true">＋</span><p>Resources will be added as they are shared by the organisation.</p></div>'}</section>`;
  const lead=`<div class="eyebrow">MEET THE NETWORK</div><h2 class="profile-title">${esc(d.name)}</h2><div class="profile-context"><span>${esc(d.country)}, ${esc(d.region)}</span><span class="profile-context-main"><span class="profile-cohort">${esc(d.cohort)}</span></span></div><div class="profile-media">${profilePhotoMarkup(d)}${logoMarkup(d)}</div><h3>About the organisation</h3>${blurbPending(d)?'<p class="pending-copy">Organisation information is still pending confirmation.</p>':`<p>${esc(d.description)}</p>`}<h3>Focus areas</h3><div class="tags">${d.focus.map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div>${profileOfferingsMarkup(d)}`;
- // Quick view (modal) stops before collaboration; the full page carries the
- // collaboration, contact and resource sections with social links moved
- // into the sidebar.
- if(!full)return lead;
+ // The quick-view modal and the /org page share this full layout:
+ // collaboration, contact, resources and the social sidebar all appear in both.
  const social=d.social?.length?socialLinksMarkup(d):'<p class="contact-empty">No public website or social links have been provided.</p>';
  return `<div class="profile-columns"><div class="profile-main">${lead}${collaborationMarkup(d)}<section class="contact"><h3>Contact</h3>${contactDetailsMarkup(d)}${profileActionsMarkup(d)}</section>${resources}</div><aside class="profile-aside"><h3>Social</h3>${social}</aside></div>`;
 }
 function openProfile(i,updateHistory=true){
  const d=data[i];if(!d)return;
  activeProfileIndex=i;
- $('profile-content').innerHTML=profileMarkup(d,false);
+ $('profile-content').innerHTML=profileMarkup(d);
  if(!$('profile').open)$('profile').showModal();
  const copy=$('copy-profile');if(copy)copy.onclick=()=>copyLink(copy,'Copy profile link');
  const edit=$('edit-profile');edit.hidden=!editAccess||(!editAccess.isAdmin&&editAccess.organisationId!==d.id);
