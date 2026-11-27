@@ -150,6 +150,8 @@ let selectedNewLogoData=null;
 let editAccess=null;
 let databaseOnline=location.protocol==='http:'||location.protocol==='https:';
 let directoryReady=false;
+let orgEditPending=true;
+let orgEditAlerted=false;
 // Standalone organisation pages are routed as /org/<slug> on http(s);
 // file:// builds keep the modal flow.
 let orgPageSlug='';
@@ -1013,6 +1015,25 @@ function updateOrgPageBar(){
  const d=data.find(record=>slugFor(record)===orgPageSlug);
  const edit=$('org-page-edit');
  if(edit)edit.hidden=!d||!editAccess||(!editAccess.isAdmin&&editAccess.organisationId!==slugFor(d));
+ tryOpenOrgEditor();
+ // Once the directory data and /api/access have both settled, a still-hidden
+ // button on ?edit=1 means the account lacks edit rights — say so instead of
+ // silently doing nothing.
+ if(editRequested&&directoryReady&&d&&editAccess&&edit&&edit.hidden&&!orgEditAlerted){
+  orgEditAlerted=true;
+  setAlert('app-alert','Your account cannot edit this organisation yet. Ask DDISA to link it as the owner or add it to support_admins.','error');
+ }
+}
+function tryOpenOrgEditor(){
+ // The ?edit=1 hook in hydrateDirectory runs BEFORE initialiseEditAccess
+ // resolves (hydrate awaits it), so the button is still hidden there. This
+ // retries every time visibility is recomputed and clicks exactly once.
+ if(!orgEditPending||!editRequested||!orgPageSlug)return;
+ const edit=$('org-page-edit');
+ if(edit&&!edit.hidden){
+  orgEditPending=false;
+  edit.click();
+ }
 }
 function refreshProfileView(){
  if(orgPageSlug){renderOrgPage();return}
@@ -1214,10 +1235,7 @@ async function hydrateDirectory() {
     }
     if (orgPageSlug) {
       renderOrgPage();
-      if (new URLSearchParams(location.search).get('edit') === '1') {
-        const editButton = $('org-page-edit');
-        if (editButton && !editButton.hidden) editButton.click();
-      }
+      if (editRequested) tryOpenOrgEditor();
     } else {
       applyStateFromHash();
     }

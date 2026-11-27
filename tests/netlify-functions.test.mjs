@@ -91,7 +91,9 @@ test('access returns the organisation linked to the signed-in user', async (cont
   assert.equal(body.organisationId, 'digital-woman-uganda');
   assert.equal(body.organisationName, 'Digital Woman Uganda');
   assert.equal(body.email, 'editor@digitalwoman.example');
-  assert.equal(calls.length, 2);
+  assert.equal(body.isAdmin, false, 'plain owners are not admins');
+  // session verify + owner lookup + support_admins membership check
+  assert.equal(calls.length, 3);
   assert.equal(response.headers['Cache-Control'], 'no-store');
 });
 

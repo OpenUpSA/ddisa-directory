@@ -90,11 +90,15 @@ export async function editorFromRequest({
   const ownerOrganisation = await store.findOrganisationByOwner(user.id);
   const wantsOther = Boolean(requestedSlug) && ownerOrganisation?.slug !== requestedSlug;
   if (ownerOrganisation && !wantsOther) {
+    // A support admin may also own their own organisation: ownership decides
+    // WHICH profile the owner path edits, but admin status still grants
+    // edit-everywhere in the UI — so check membership here too instead of
+    // hard-coding isAdmin false (which hid every Edit button except their own).
     return {
       user,
       organisation: ownerOrganisation,
       access: { sub: ownerOrganisation.slug, name: ownerOrganisation.name },
-      isAdmin: false,
+      isAdmin: await store.isSupportAdmin(user.id),
     };
   }
 
