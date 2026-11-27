@@ -930,4 +930,83 @@ export class SupportDeskService {
       ownerEmail: row.owner_email || '',
     }));
   }
+
+  /**
+   * Send mail through the `support-confirmation` Supabase Edge Function —
+   * the same Brevo relay the support-desk confirmation and Trello forwarding
+   * use. Throws on failure; callers decide whether that is fatal.
+   */
+  async sendRelayEmail({ to, subject, text, html }) {
+    const response = await this.fetch(`${this.supabaseUrl}/functions/v1/support-confirmation`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.supabaseKey}`,
+        apikey: this.supabaseKey,
+      },
+      body: JSON.stringify({ to, subject, text, ...(html ? { html } : {}) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(body.error || `Email function returned ${response.status}.`);
+    }
+    return { status: 'sent', messageId: body.messageId || '' };
+  }
+
+  /**
+   * Collaboration request notifications: email the recipient organisation
+   * (address read from its published profile) and post the request to the
+   * Trello board — both through sendRelayEmail, with the board reached by
+   * TRELLO_BOARD_EMAIL (Trello upload-by-email), exactly like support tickets.
+   * Never throws: the request is already stored, so failures are returned in
+   * the outcome for logging instead of failing the submit.
+   */
+  async notifyCollaboration(payload) {
+    const outcome = { email: { status: 'skipped' }, trello: { status: 'not configured' } };
+    if (!this.supabaseUrl) return outcome;
+    const subject = `New collaboration request from ${payload.senderOrganisation}`;
+    const text = [
+      `${payload.senderName} (${payload.senderOrganisation}) proposes a collaboration with ${payload.recipientOrganisation}.`,
+      '',
+      `Type: ${payload.collaborationType}`,
+      `Contact: ${payload.senderEmail}`,
+      '',
+      payload.message,
+      '',
+      `Consent to share contact details: ${payload.consentShared ? 'yes' : 'no'}`,
+      '',
+      'Sent from the DDISA Grantee Directory.',
+    ].join('\n');
+    const html = `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`;
+    try {
+      const rows = await this.supabaseRequest(
+        `/rest/v1/organisations?select=public_email&name=eq.${encodeURIComponent(payload.recipientOrganisation)}&publication_status=eq.published&limit=1`,
+      );
+      const to = rows?.[0]?.public_email || '';
+      if (!to) {
+        outcome.email = {
+          status: 'not found',
+          error: 'The recipient organisation has no published public email.',
+        };
+      } else {
+        outcome.email = await this.sendRelayEmail({ to, subject, text, html });
+      }
+    } catch (error) {
+      outcome.email = { status: 'failed', error: error.message };
+    }
+    const boardEmail = this.env.TRELLO_BOARD_EMAIL;
+    if (boardEmail) {
+      try {
+        outcome.trello = await this.sendRelayEmail({
+          to: boardEmail,
+          subject: `Collaboration: ${payload.senderOrganisation} → ${payload.recipientOrganisation}`,
+          text,
+        });
+      } catch (error) {
+        outcome.trello = { status: 'failed', error: error.message };
+      }
+    }
+    return outcome;
+  }
 }

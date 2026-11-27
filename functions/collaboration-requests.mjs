@@ -1,6 +1,7 @@
 import { normaliseCollaborationRequest } from '../server/lib/submissions.mjs';
 import {
   getStore,
+  getSupportDesk,
   jsonResponse,
   errorResponse,
   parseJsonBody,
@@ -12,8 +13,10 @@ const rateLimiter = new RateLimiter();
 
 /**
  * POST /.netlify/functions/collaboration-requests
- * Persists the request (consent flag included). Recipient notification
- * arrives with the email-service integration.
+ * Persists the request (consent flag included), then emails the recipient
+ * organisation and posts the request to the Trello board through the same
+ * `support-confirmation` Brevo relay the support desk uses. Notifications
+ * never fail the submit: the request is already stored.
  */
 export async function handler(event) {
   try {
@@ -36,6 +39,12 @@ export async function handler(event) {
     }
 
     await getStore().createCollaborationRequest(payload);
+    try {
+      const notifications = await getSupportDesk().notifyCollaboration(payload);
+      console.log('Collaboration notifications:', JSON.stringify(notifications));
+    } catch (error) {
+      console.warn('Collaboration notifications failed:', error.message);
+    }
     return jsonResponse(201, {
       ok: true,
       message: 'Your collaboration request has been received.',

@@ -605,3 +605,105 @@ test('create-org validates input and inserts a published organisation', async (c
     'duplicate slugs surface a friendly 409',
   );
 });
+
+test('collaboration notifications email the organisation and the Trello board', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-collab-notify-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  const sent = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/rest/v1/organisations')) {
+      return jsonResponse([{ public_email: 'team@digitalwoman.example' }]);
+    }
+    if (url.includes('/functions/v1/support-confirmation')) {
+      const body = JSON.parse(options.body);
+      sent.push(body);
+      return jsonResponse({ messageId: `msg-${sent.length}` });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+      TRELLO_BOARD_EMAIL: 'board@trello.example',
+    },
+  });
+
+  const payload = {
+    recipientOrganisation: 'Digital Woman Uganda',
+    senderOrganisation: 'Kopano Digital',
+    senderName: 'Sam Sender',
+    senderEmail: 'sam@kopano.example',
+    collaborationType: 'Research and evidence',
+    message: 'Let us evaluate your IVR platform together.',
+    consentShared: true,
+  };
+  const outcome = await service.notifyCollaboration(payload);
+
+  assert.equal(outcome.email.status, 'sent');
+  assert.equal(outcome.trello.status, 'sent');
+  assert.equal(sent.length, 2, 'one mail to the org, one to the Trello board');
+
+  const orgMail = sent.find((mail) => mail.to === 'team@digitalwoman.example');
+  const trelloMail = sent.find((mail) => mail.to === 'board@trello.example');
+  assert.match(orgMail.subject, /Kopano Digital/);
+  assert.match(orgMail.text, /evaluate your IVR platform/);
+  assert.ok(orgMail.html, 'the organisation mail carries an HTML body');
+  assert.equal(trelloMail.subject, 'Collaboration: Kopano Digital → Digital Woman Uganda');
+  assert.match(trelloMail.text, /sam@kopano\.example/);
+  assert.match(trelloMail.text, /Consent to share contact details: yes/);
+});
+
+test('collaboration notifications degrade gracefully and never throw', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-collab-degrade-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  let relayCalls = 0;
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url.includes('/rest/v1/organisations')) return jsonResponse([]); // org has no public email
+    if (url.includes('/functions/v1/support-confirmation')) {
+      relayCalls += 1;
+      return new Response('relay down', { status: 500 });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+      TRELLO_BOARD_EMAIL: 'board@trello.example',
+    },
+  });
+
+  const payload = {
+    recipientOrganisation: 'Nobody Org',
+    senderOrganisation: 'Kopano Digital',
+    senderName: 'Sam Sender',
+    senderEmail: 'sam@kopano.example',
+    collaborationType: 'Research',
+    message: 'Hello there.',
+    consentShared: false,
+  };
+  const outcome = await service.notifyCollaboration(payload);
+  assert.equal(outcome.email.status, 'not found');
+  assert.equal(outcome.trello.status, 'failed');
+  assert.equal(relayCalls, 1, 'the Trello board is still attempted when the org lookup finds nothing');
+
+  const preview = new SupportDeskService({
+    root: directory,
+    fetchImpl: async () => { throw new Error('preview must not touch the network'); },
+    env: {},
+  });
+  const previewOutcome = await preview.notifyCollaboration(payload);
+  assert.equal(previewOutcome.email.status, 'skipped');
+  assert.equal(previewOutcome.trello.status, 'not configured');
+});

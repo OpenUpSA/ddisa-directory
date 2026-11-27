@@ -5,8 +5,9 @@
 This package contains the QA-reviewed directory prototype and its reference
 server, plus the Supabase production backend: schema + seed, the static
 Netlify site, and Netlify Functions for grantee sign-in, submissions and
-collaboration requests. Automatic edit-link email delivery and
-collaboration-request notifications are not yet connected.
+collaboration requests. Sign-in emails come from Supabase Auth (magic
+links); collaboration-request notifications go through the
+`support-confirmation` Brevo relay.
 
 The final product decisions are:
 
@@ -108,9 +109,19 @@ Each profile exposes **Request collaboration**. The form records:
 - Proposed collaboration message.
 - Consent to share the request with the recipient.
 
-The production implementation must persist the request and notify the recipient
-through the agreed email service. No email delivery is connected in the current
-reference server.
+After the request is stored, both the reference server and the Netlify
+function notify through the `support-confirmation` Brevo relay
+(`SupportDeskService.notifyCollaboration`):
+
+- **Organisation email** — to the recipient's `public_email`, looked up from
+  its published profile (reported as `not found` and skipped when the
+  profile has none).
+- **Trello card** — emailed to `TRELLO_BOARD_EMAIL` (Trello
+  upload-by-email), subject `Collaboration: <sender> → <recipient>`.
+
+Notifications are awaited but never fail the submit: the outcome
+(`email` / `trello` status plus any error) is logged, and preview mode
+skips them entirely.
 
 ## Production Supabase contract
 

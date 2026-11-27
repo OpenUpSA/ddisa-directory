@@ -75,7 +75,7 @@ Environment variables**:
 | `SUPABASE_URL` | build + functions | Project URL (Supabase → Settings → API) |
 | `SUPABASE_ANON_KEY` | build → `config.js` | Public read key for the browser |
 | `SUPABASE_SERVICE_ROLE_KEY` | functions only | Server-side writes; never shipped to the browser |
-| `TRELLO_BOARD_EMAIL` | functions + server | Trello list's "Upload by email" address — forwards tickets with no API keys |
+| `TRELLO_BOARD_EMAIL` | functions + server | Trello list's "Upload by email" address — forwards support tickets and collaboration requests with no API keys |
 
 Trigger a deploy so the build injects the anon key into `config.js`. Then run
 `npm run upload:assets` once from your machine so the seeded
@@ -255,12 +255,16 @@ How it holds together:
   requests stay anonymous — no sign-in required — and go through the same
   functions, rate limited per connection, with the collaboration consent flag
   stored.
+- Every stored collaboration request is then **emailed to the recipient
+  organisation** (address read from its published profile) and **posted to
+  the Trello board** (`TRELLO_BOARD_EMAIL`, Trello upload-by-email) through
+  the same `support-confirmation` Brevo relay the support desk uses.
+  Notification failures never fail the submit — the outcome is logged.
 
 Local full-stack testing: `npm start` (reference server, shared submission
 code) or `npx netlify dev` to run the real functions (needs netlify-cli).
 
-Not yet connected: e-mailing collaboration notifications, Turnstile bot
-protection.
+Not yet connected: Turnstile bot protection.
 
 ## Current reference implementation
 

@@ -285,6 +285,12 @@ const server = createServer(async (request, response) => {
         return;
       }
       await store.createCollaborationRequest(payload);
+      try {
+        const notifications = await supportDesk.notifyCollaboration(payload);
+        console.log('Collaboration notifications:', JSON.stringify(notifications));
+      } catch (error) {
+        console.warn('Collaboration notifications failed:', error.message);
+      }
       sendJson(response, 201, {
         ok: true,
         message: 'Your collaboration request has been received.',
