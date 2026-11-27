@@ -251,10 +251,13 @@ How it holds together:
 - **Revoke access** by deleting the user in Supabase → Authentication, or by
   clearing `owner_id`:
   `update organisations set owner_id = null where slug = '…';`
-- New organisations (the **Add your organisation** form) and collaboration
-  requests stay anonymous — no sign-in required — and go through the same
-  functions, rate limited per connection, with the collaboration consent flag
-  stored.
+- Collaboration requests stay anonymous — no sign-in required — and go
+  through the same functions, rate limited per connection, with the
+  collaboration consent flag stored.
+- New-organisation submissions are closed: the **Add your organisation**
+  button stays hidden and the submissions API rejects anything without an
+  `organisationId` (403). Organisations are added by admins from the
+  `/support-admin` console (**Add organisation**).
 - Every stored collaboration request is then **emailed to the recipient
   organisation** (address read from its published profile) and **posted to
   the Trello board** (`TRELLO_BOARD_EMAIL`, Trello upload-by-email) through

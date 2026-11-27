@@ -335,9 +335,6 @@ function updateEditingControls(){
   support.hidden=!databaseOnline;
   support.href=supportDeskHref();
  }
- const add=$('open-add-organisation');
- if(add&&canEdit)add.hidden=true;
- else if(add&&directoryReady)add.hidden=false;
  updateOrgPageBar();
 }
 function supportDeskHref(){
@@ -1082,12 +1079,10 @@ function render(sync=true){
   if(event.target.closest('.view'))return;
   const slug=card.dataset.slug;
   if(!slug)return;
-  if(demoOrModalProfile()){
-   const index=data.findIndex(record=>slugFor(record)===slug);
-   if(index>=0)openProfile(index);
-   return;
-  }
-  location.href=orgPathFor(slug);
+  // Cards open the quick-view modal only; the full page stays reachable via
+  // its URL or the View full page button inside the modal.
+  const index=data.findIndex(record=>slugFor(record)===slug);
+  if(index>=0)openProfile(index);
  }));
  const active=activeFiltersMarkup();
  $('active-filters').innerHTML=active;
@@ -1104,18 +1099,20 @@ function parseOrgPagePath(){
  const match=/^\/org\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(location.pathname);
  return match?match[1]:'';
 }
-function profileMarkup(d){
+function profileMarkup(d,layout='page'){
  const resources=`<section class="resources"><h3>Additional Resources</h3>${Array.isArray(d.resources)&&d.resources.length?`<div class="resource-list">${d.resources.map(resource=>{let host='';try{host=new URL(resource.url).hostname.replace(/^www\./,'')}catch{}return `<a class="resource-card" href="${esc(resource.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(resource.title)}</strong>${resource.description?`<p>${esc(resource.description)}</p>`:''}<span>${esc(host||'Open resource')} ↗</span></a>`}).join('')}</div>`:'<div class="resource-empty"><span aria-hidden="true">＋</span><p>Resources will be added as they are shared by the organisation.</p></div>'}</section>`;
  const lead=`<div class="eyebrow">MEET THE NETWORK</div><h2 class="profile-title">${esc(d.name)}</h2><div class="profile-context"><span>${esc(d.country)}, ${esc(d.region)}</span><span class="profile-context-main"><span class="profile-cohort">${esc(d.cohort)}</span></span></div><div class="profile-media">${profilePhotoMarkup(d)}${logoMarkup(d)}</div><h3>About the organisation</h3>${blurbPending(d)?'<p class="pending-copy">Organisation information is still pending confirmation.</p>':`<p>${esc(d.description)}</p>`}<h3>Focus areas</h3><div class="tags">${d.focus.map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div>${profileOfferingsMarkup(d)}`;
- // The quick-view modal and the /org page share this full layout:
- // collaboration, contact, resources and the social sidebar all appear in both.
  const social=d.social?.length?socialLinksMarkup(d):'<p class="contact-empty">No public website or social links have been provided.</p>';
- return `<div class="profile-columns"><div class="profile-main">${lead}${collaborationMarkup(d)}<section class="contact"><h3>Contact</h3>${contactDetailsMarkup(d)}${profileActionsMarkup(d)}</section>${resources}</div><aside class="profile-aside"><h3>Social</h3>${social}</aside></div>`;
+ const sections=`${lead}${collaborationMarkup(d)}<section class="contact"><h3>Contact</h3>${contactDetailsMarkup(d)}${profileActionsMarkup(d)}</section>${resources}`;
+ // The quick-view modal stacks everything in one column with Social at the
+ // bottom; the /org page keeps the two-column layout with the social sidebar.
+ if(layout==='modal')return `${sections}<section class="contact"><h3>Social</h3>${social}</section>`;
+ return `<div class="profile-columns"><div class="profile-main">${sections}</div><aside class="profile-aside"><h3>Social</h3>${social}</aside></div>`;
 }
 function openProfile(i,updateHistory=true){
  const d=data[i];if(!d)return;
  activeProfileIndex=i;
- $('profile-content').innerHTML=profileMarkup(d);
+ $('profile-content').innerHTML=profileMarkup(d,'modal');
  if(!$('profile').open)$('profile').showModal();
  const copy=$('copy-profile');if(copy)copy.onclick=()=>copyLink(copy,'Copy profile link');
  const edit=$('edit-profile');edit.hidden=!editAccess||(!editAccess.isAdmin&&editAccess.organisationId!==d.id);
@@ -1269,7 +1266,7 @@ async function hydrateDirectory(){
   }else{
    applyStateFromHash();
   }
-  directoryReady=true;$('open-add-organisation').hidden=false;
+  directoryReady=true;
   const source='Live directory';
   document.querySelector('.private').textContent=source;
   document.querySelector('.private').title=source;

@@ -100,16 +100,21 @@ export function normaliseCollaborationRequest(body) {
 /**
  * Route a validated submission to the store:
  * - profile updates against a store with publishing support publish directly;
- * - new organisations publish directly (or go to the review queue if the
- *   store has no publishing support, e.g. the local preview store);
+ * - anything without an organisationId is rejected: new organisations are
+ *   added only by admins from the /support-admin console (create-org);
  * - otherwise the review-queue path is used.
  */
 export async function handleSubmit(store, payload, photo, logo) {
-  if (payload.organisationId && typeof store.publishProfileUpdate === 'function') {
-    return store.publishProfileUpdate(payload.organisationId, payload, photo, logo);
+  if (!payload.organisationId) {
+    const error = new Error(
+      'New-organisation submissions have been turned off. Organisations are added by DDISA from the admin console.',
+    );
+    error.status = 403;
+    error.expose = true;
+    throw error;
   }
-  if (!payload.organisationId && typeof store.publishNewOrganisation === 'function') {
-    return store.publishNewOrganisation(payload, photo, logo);
+  if (typeof store.publishProfileUpdate === 'function') {
+    return store.publishProfileUpdate(payload.organisationId, payload, photo, logo);
   }
   return store.createSubmission(payload, photo, logo);
 }

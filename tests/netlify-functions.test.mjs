@@ -343,74 +343,17 @@ test('an expired session cannot submit updates', async (context) => {
   assert.match(JSON.parse(response.body).error, /session has expired/);
 });
 
-// --- submissions: new organisations -----------------------------------------
+// --- submissions: new organisations are closed ------------------------------
 
-test('new organisations publish with slug, website and images', async (context) => {
-  const logoBase64 = Buffer.from('fake-logo-bytes').toString('base64');
-  const calls = installFetch(context, ({ method, pathname }) => {
-    if (pathname === '/rest/v1/organisations' && method === 'GET') {
-      return json([{ slug: 'existing-organisation', name: 'Existing Organisation' }]);
-    }
-    if (pathname === '/rest/v1/organisations' && method === 'POST') {
-      return json([{ id: 'org-uuid-new' }]);
-    }
-    if (pathname.startsWith('/storage/v1/object/')) return new Response('{}', { status: 200 });
-    return json([]);
+test('anonymous new-organisation submissions are rejected with 403', async (context) => {
+  installFetch(context, () => {
+    throw new Error('fetch must not be called for a rejected new-organisation submission');
   });
 
   const response = await submissionsHandler(
     postEvent(
       {
-        organisationName: 'Test Organisation',
-        contactEmail: 'hello@testorg.example',
-        country: 'Kenya',
-        region: 'Eastern Africa',
-        website: 'https://testorg.example',
-        summary: 'A short introduction.',
-        description: 'A full description of the organisation.',
-        collaboration: 'Open to partnerships.',
-        type: ['Youth-focused', 'Women-focused'],
-        contacts: [],
-        offerings: { tools: [], services: [{ name: 'Training', description: 'Practical training.' }] },
-        resources: [],
-        photoAlt: '',
-        logo: { dataUrl: `data:image/png;base64,${logoBase64}`, filename: 'logo.png' },
-      },
-      '10.1.2.1',
-    ),
-  );
-
-  assert.equal(response.statusCode, 201);
-  assert.equal(JSON.parse(response.body).submissionId, 'test-organisation');
-
-  const insert = calls.find((call) => call.pathname === '/rest/v1/organisations' && call.method === 'POST');
-  assert.equal(insert.json.slug, 'test-organisation');
-  assert.equal(insert.json.publication_status, 'published');
-  assert.equal(insert.json.matched, true);
-  assert.deepEqual(insert.json.focus_areas, []);
-  assert.equal(insert.json.logo_path, 'organisation-logos/logos/test-organisation.png');
-
-  const upload = calls.find((call) => call.pathname.startsWith('/storage/v1/object/'));
-  assert.equal(upload.pathname, '/storage/v1/object/organisation-logos/logos/test-organisation.png');
-
-  const social = calls.find((call) => call.pathname === '/rest/v1/social_links' && call.method === 'POST');
-  assert.equal(social.json[0].platform, 'website');
-  assert.ok(social.json[0].url.startsWith('https://testorg.example'));
-
-  const audit = calls.find((call) => call.pathname === '/rest/v1/submissions' && call.method === 'POST');
-  assert.equal(audit.json.request_type, 'New organisation');
-  assert.equal(audit.json.organisation_slug, 'test-organisation');
-});
-
-test('duplicate organisations are rejected with 409', async (context) => {
-  installFetch(context, () =>
-    json([{ slug: 'test-organisation', name: 'Test Organisation' }]),
-  );
-
-  const response = await submissionsHandler(
-    postEvent(
-      {
-        organisationName: 'Test Organisation',
+        organisationName: 'Random Organisation',
         contactEmail: 'hello@testorg.example',
         country: 'Kenya',
         region: 'Eastern Africa',
@@ -418,12 +361,12 @@ test('duplicate organisations are rejected with 409', async (context) => {
         description: 'A full description.',
         type: ['Youth-focused'],
       },
-      '10.1.3.1',
+      '10.1.2.1',
     ),
   );
 
-  assert.equal(response.statusCode, 409);
-  assert.match(JSON.parse(response.body).error, /already in the directory/);
+  assert.equal(response.statusCode, 403);
+  assert.match(JSON.parse(response.body).error, /turned off/i);
 });
 
 test('invalid submission payloads are rejected with 400', async (context) => {

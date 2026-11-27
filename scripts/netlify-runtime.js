@@ -144,7 +144,6 @@ async function hydrateDirectory() {
     document.querySelector('.private').title = source;
     setAlert('app-alert', '', '');
     directoryReady = true;
-    $('open-add-organisation').hidden = false;
   } catch (error) {
     console.warn('Supabase directory unavailable.', error);
     if (orgPageSlug) {

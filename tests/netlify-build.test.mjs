@@ -39,9 +39,10 @@ test('netlify build wires write flows to Netlify Functions', async () => {
   assert.match(html, /\/\.netlify\/functions\/submissions/);
   assert.match(html, /\/\.netlify\/functions\/collaboration-requests/);
   assert.doesNotMatch(html, /['"]\/api\//, 'No reference-server API URLs may remain.');
-  // Write UI is live again now that the functions exist.
+  // Write UI is live again now that the functions exist — but the
+  // add-organisation button must stay hidden for good.
   assert.match(html, /class="request-collaboration-button"/);
-  assert.match(html, /\$\('open-add-organisation'\)\.hidden = false/);
+  assert.doesNotMatch(html, /\$\('open-add-organisation'\)\.hidden = false/);
   assert.match(html, /await initialiseEditAccess\(\)/);
   assert.match(html, /consentShared:\$\('collaboration-consent'\)\.checked/);
 });
