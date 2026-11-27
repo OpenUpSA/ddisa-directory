@@ -87,7 +87,7 @@ aside select{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
    two-column layout — social links live in the sidebar. */
 #org-page{width:100%;padding-bottom:48px;color:var(--ink)}
 #directory[hidden],#org-page[hidden]{display:none!important}
-.org-page-bar{position:sticky;top:0;z-index:6;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;background:white;border-bottom:1px solid var(--line)}
+.org-page-bar{width:min(880px,calc(100% - 40px));margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0}
 .bar-back{display:inline-flex;align-items:center;gap:7px;padding:9px 15px;border:1px solid var(--line);border-radius:30px;background:white;color:var(--ink);font-size:12px;font-weight:700;text-decoration:none}
 .bar-back:hover{border-color:var(--green);color:var(--green)}
 .bar-ghost{padding:9px 13px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink);font-size:12px;font-weight:700}
@@ -95,7 +95,8 @@ aside select{appearance:none;-webkit-appearance:none;padding-right:38px;backgrou
 .bar-primary{padding:9px 13px;border:1px solid var(--green);border-radius:6px;background:var(--green);color:white;font-size:12px;font-weight:700}
 .bar-primary:hover{background:#00675c;border-color:#00675c}
 .org-page-bar .profile-topbar-actions{margin-left:0}
-#org-page-content{padding-top:26px}
+#org-page-content{width:min(880px,calc(100% - 40px));margin:0 auto;padding-top:6px}
+.org-card{background:white;border:1px solid var(--line);border-radius:12px;padding:30px 34px}
 .profile-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,300px);gap:34px;align-items:start}
 .profile-aside{position:sticky;top:70px;padding:18px;border:1px solid var(--line);border-radius:12px;background:white}
 .profile-aside h3{margin:0 0 12px}
@@ -966,20 +967,19 @@ function parseOrgPagePath(){
  const match=/^\/org\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(location.pathname);
  return match?match[1]:'';
 }
-function profileMarkup(d,layout='page'){
+function profileMarkup(d){
  const resources=`<section class="resources"><h3>Additional Resources</h3>${Array.isArray(d.resources)&&d.resources.length?`<div class="resource-list">${d.resources.map(resource=>{let host='';try{host=new URL(resource.url).hostname.replace(/^www\./,'')}catch{}return `<a class="resource-card" href="${esc(resource.url)}" target="_blank" rel="noopener noreferrer"><strong>${esc(resource.title)}</strong>${resource.description?`<p>${esc(resource.description)}</p>`:''}<span>${esc(host||'Open resource')} ↗</span></a>`}).join('')}</div>`:'<div class="resource-empty"><span aria-hidden="true">＋</span><p>Resources will be added as they are shared by the organisation.</p></div>'}</section>`;
  const lead=`<div class="eyebrow">MEET THE NETWORK</div><h2 class="profile-title">${esc(d.name)}</h2><div class="profile-context"><span>${esc(d.country)}, ${esc(d.region)}</span><span class="profile-context-main"><span class="profile-cohort">${esc(d.cohort)}</span></span></div><div class="profile-media">${profilePhotoMarkup(d)}${logoMarkup(d)}</div><h3>About the organisation</h3>${blurbPending(d)?'<p class="pending-copy">Organisation information is still pending confirmation.</p>':`<p>${esc(d.description)}</p>`}<h3>Focus areas</h3><div class="tags">${d.focus.map(f=>`<span class="tag">${esc(f)}</span>`).join('')}</div>${profileOfferingsMarkup(d)}`;
  const social=d.social?.length?socialLinksMarkup(d):'<p class="contact-empty">No public website or social links have been provided.</p>';
  const sections=`${lead}${collaborationMarkup(d)}<section class="contact"><h3>Contact</h3>${contactDetailsMarkup(d)}${profileActionsMarkup(d)}</section>${resources}`;
- // The quick-view modal stacks everything in one column with Social at the
- // bottom; the /org page keeps the two-column layout with the social sidebar.
- if(layout==='modal')return `${sections}<section class="contact"><h3>Social</h3>${social}</section>`;
- return `<div class="profile-columns"><div class="profile-main">${sections}</div><aside class="profile-aside"><h3>Social</h3>${social}</aside></div>`;
+ // Single-column flow shared by the quick-view modal and the /org page:
+ // collaboration, contact, resources, then Social at the bottom.
+ return `${sections}<section class="contact"><h3>Social</h3>${social}</section>`;
 }
 function openProfile(i,updateHistory=true){
  const d=data[i];if(!d)return;
  activeProfileIndex=i;
- $('profile-content').innerHTML=profileMarkup(d,'modal');
+ $('profile-content').innerHTML=profileMarkup(d);
  if(!$('profile').open)$('profile').showModal();
  const copy=$('copy-profile');if(copy)copy.onclick=()=>copyLink(copy,'Copy profile link');
  const edit=$('edit-profile');edit.hidden=!editAccess||(!editAccess.isAdmin&&editAccess.organisationId!==d.id);
@@ -996,7 +996,9 @@ function renderOrgPage(){
  }
  activeProfileIndex=data.indexOf(d);
  document.title=`${d.name} · DDISA directory`;
- $('org-page-content').innerHTML=profileMarkup(d);
+ // White card on the grey page background — same single-column flow as the
+ // quick-view modal, Social at the bottom.
+ $('org-page-content').innerHTML=`<div class="org-card">${profileMarkup(d)}</div>`;
  // Embedded snapshot images use relative asset URLs — make them
  // root-absolute so they load from /org/<slug> too.
  $('org-page-content').querySelectorAll('img').forEach(img=>{
