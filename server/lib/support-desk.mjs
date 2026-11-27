@@ -293,6 +293,23 @@ async function writeJsonAtomic(file, value) {
   await rename(temporary, file);
 }
 
+function attachmentContentType(filename) {
+  const ext = String(filename).toLowerCase().split('.').pop();
+  return {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    csv: 'text/csv',
+    txt: 'text/plain',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+  }[ext] || 'application/octet-stream';
+}
+
 export class SupportDeskService {
   constructor({ root, env = process.env, fetchImpl = globalThis.fetch, now = () => new Date() }) {
     this.env = env;
@@ -571,36 +588,55 @@ export class SupportDeskService {
   /**
    * Forward the ticket to Trello by EMAIL — no API keys needed. Trello's
    * "Upload by email" feature turns the subject into the card title and the
-   * body into its description, so buildTrelloCard's {name, desc} maps
-   * straight onto an email through the `support-confirmation` relay (Brevo).
-   * The board address comes from TRELLO_BOARD_EMAIL (Board → … → Upload by
-   * email); without it forwarding reports "not configured".
+   * body into its description, and files attached to the email become card
+   * attachments — so the ticket's attachment rides along. The description
+   * always carries a 7-day signed download link as a fallback (old relay
+   * deployments, oversized files). Sent through the `support-confirmation`
+   * relay (Brevo); the board address comes from TRELLO_BOARD_EMAIL (Board →
+   * … → Upload by email); without it forwarding reports "not configured".
    */
   async forwardCardToTrello(record) {
     const boardEmail = this.env.TRELLO_BOARD_EMAIL;
     if (!boardEmail) return { status: 'not configured' };
     const card = buildTrelloCard(record);
+    let desc = card.desc;
+    let attachment = null;
+    if (record.attachment?.storagePath) {
+      const filename = record.attachment.filename || 'attachment';
+      let link = '';
+      try {
+        link = await this.signObjectUrl(record.attachment.storagePath, 604_800);
+      } catch { link = ''; }
+      desc = `${desc}\n\n### Attachment\n- ${filename}${link ? `\n${link}` : ' (download from the support admin console)'}`;
+      try {
+        const base64 = await this.downloadObjectBase64(record.attachment.storagePath);
+        // Brevo/edge payloads are bounded: skip the file (link already in
+        // desc) rather than fail the forward for oversized attachments.
+        if (base64.length <= 14_000_000) {
+          attachment = {
+            name: filename,
+            contentType: attachmentContentType(filename),
+            content: base64,
+          };
+        }
+      } catch { /* the signed link in desc already covers the file */ }
+    }
     try {
-      const response = await this.fetch(`${this.supabaseUrl}/functions/v1/support-confirmation`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.supabaseKey}`,
-          apikey: this.supabaseKey,
-        },
-        body: JSON.stringify({
-          to: boardEmail,
-          subject: card.name,
-          text: card.desc,
-        }),
-        signal: AbortSignal.timeout(20_000),
+      return await this.sendRelayEmail({
+        to: boardEmail,
+        subject: card.name,
+        text: desc,
+        ...(attachment ? { attachments: [attachment] } : {}),
       });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(body.error || `Email function returned ${response.status}.`);
-      }
-      return { status: 'sent', messageId: body.messageId || '' };
     } catch (error) {
+      if (attachment) {
+        // Retry without the file so the card always lands on the board.
+        try {
+          return await this.sendRelayEmail({ to: boardEmail, subject: card.name, text: desc });
+        } catch (retryError) {
+          return { status: 'failed', error: retryError.message };
+        }
+      }
       return { status: 'failed', error: error.message };
     }
   }
@@ -936,7 +972,7 @@ export class SupportDeskService {
    * the same Brevo relay the support-desk confirmation and Trello forwarding
    * use. Throws on failure; callers decide whether that is fatal.
    */
-  async sendRelayEmail({ to, subject, text, html }) {
+  async sendRelayEmail({ to, subject, text, html, attachments }) {
     const response = await this.fetch(`${this.supabaseUrl}/functions/v1/support-confirmation`, {
       method: 'POST',
       headers: {
@@ -944,7 +980,13 @@ export class SupportDeskService {
         Authorization: `Bearer ${this.supabaseKey}`,
         apikey: this.supabaseKey,
       },
-      body: JSON.stringify({ to, subject, text, ...(html ? { html } : {}) }),
+      body: JSON.stringify({
+        to,
+        subject,
+        text,
+        ...(html ? { html } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+      }),
       signal: AbortSignal.timeout(20_000),
     });
     const body = await response.json().catch(() => ({}));
@@ -952,6 +994,30 @@ export class SupportDeskService {
       throw new Error(body.error || `Email function returned ${response.status}.`);
     }
     return { status: 'sent', messageId: body.messageId || '' };
+  }
+
+  /** Sign a Storage object path (private bucket) for direct download. */
+  async signObjectUrl(path, expiresIn) {
+    const result = await this.supabaseRequest(
+      `/storage/v1/object/sign/${this.supabaseBucket}/${path.split('/').map(encodeURIComponent).join('/')}`,
+      { method: 'POST', body: JSON.stringify({ expiresIn }) },
+    );
+    const signed = String(result?.signedURL || '');
+    if (!signed) return '';
+    return signed.startsWith('http') ? signed : `${this.supabaseUrl}/storage/v1${signed}`;
+  }
+
+  /** Download a Storage object as base64 (for email attachments). */
+  async downloadObjectBase64(path) {
+    const response = await this.fetch(
+      `${this.supabaseUrl}/storage/v1/object/${this.supabaseBucket}/${path.split('/').map(encodeURIComponent).join('/')}`,
+      {
+        headers: { apikey: this.supabaseKey, Authorization: `Bearer ${this.supabaseKey}` },
+        signal: AbortSignal.timeout(30_000),
+      },
+    );
+    if (!response.ok) throw new Error(`Storage download returned ${response.status}.`);
+    return Buffer.from(await response.arrayBuffer()).toString('base64');
   }
 
   /**

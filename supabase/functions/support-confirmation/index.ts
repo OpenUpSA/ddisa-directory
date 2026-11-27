@@ -6,10 +6,14 @@
 //     support-confirmation
 //
 // The DDISA backend (server/lib/support-desk.mjs, production mode) POSTs
-// { to, subject, text, html } to
+// { to, subject, text, html, attachments? } to
 //     {SUPABASE_URL}/functions/v1/support-confirmation
 // with the service-role key as the Bearer token (JWT verification stays at
 // its default ON setting — do not disable it).
+//
+// `attachments` is an optional array of { name, contentType, content } with
+// content base64-encoded; files ride the outbound email (Trello adds files
+// emailed to a board as card attachments).
 //
 // Configure these secrets in Supabase (Dashboard → Edge Functions → Secrets,
 // or `supabase secrets set NAME=value ...`):
@@ -54,7 +58,7 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  let payload: { to?: unknown; subject?: unknown; text?: unknown; html?: unknown };
+  let payload: { to?: unknown; subject?: unknown; text?: unknown; html?: unknown; attachments?: unknown };
   try {
     payload = await req.json();
   } catch {
@@ -65,6 +69,24 @@ Deno.serve(async (req: Request) => {
   const subject = String(payload?.subject ?? "").trim();
   const text = String(payload?.text ?? "");
   const html = String(payload?.html ?? "");
+
+  // Optional file attachments (base64) — forwarded to Brevo as-is.
+  const attachments: { name: string; contentType: string; content: string }[] = [];
+  for (const item of (Array.isArray(payload?.attachments) ? payload.attachments : []).slice(0, 5)) {
+    const entry = item as Record<string, unknown>;
+    const name = String(entry?.name ?? "").trim();
+    const content = String(entry?.content ?? "");
+    if (!name || !content) continue;
+    attachments.push({
+      name: name.slice(0, 200),
+      contentType: String(entry?.contentType ?? "application/octet-stream").slice(0, 100),
+      content,
+    });
+  }
+  const attachmentChars = attachments.reduce((sum, entry) => sum + entry.content.length, 0);
+  if (attachmentChars > 14_000_000) {
+    return json(413, { error: "Attachments are too large." });
+  }
 
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
     return json(400, { error: '"to" must be a valid email address.' });
@@ -86,6 +108,7 @@ Deno.serve(async (req: Request) => {
     textContent: text,
   };
   if (html) body.htmlContent = html;
+  if (attachments.length) body.attachments = attachments;
   if (replyTo) body.replyTo = { email: replyTo };
 
   try {

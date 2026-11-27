@@ -707,3 +707,117 @@ test('collaboration notifications degrade gracefully and never throw', async (co
   assert.equal(previewOutcome.email.status, 'skipped');
   assert.equal(previewOutcome.trello.status, 'not configured');
 });
+
+test('trello forwarding carries the ticket attachment and a signed link', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-trello-attachment-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  const relay = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/storage/v1/object/sign/')) {
+      return jsonResponse({ signedURL: '/object/sign/support-attachments/DOC-1/letter.docx?token=abc' });
+    }
+    if (url.includes('/storage/v1/object/support-attachments/')) {
+      return new Response(Buffer.from('PDFBYTES'), { status: 200 });
+    }
+    if (url.includes('/functions/v1/support-confirmation')) {
+      relay.push(JSON.parse(options.body));
+      return jsonResponse({ messageId: 'msg-1' });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+      TRELLO_BOARD_EMAIL: 'board@trello.example',
+    },
+  });
+
+  const outcome = await service.forwardCardToTrello({
+    ticketId: 'DDISA-20261127-TEST01',
+    submittedAt: '2026-11-27T10:00:00.000Z',
+    fullName: 'Test Person',
+    email: 'person@example.org',
+    organisation: 'Test Organisation',
+    country: 'Uganda',
+    organisationType: 'CBO',
+    supportType: 'Data',
+    goal: 'Data work',
+    description: 'Please help with our data.',
+    triedSoFar: '',
+    source: 'DDISA web support form',
+    status: 'Received',
+    attachment: { filename: 'letter.docx', storagePath: 'DDISA-20261127-TEST01/letter.docx' },
+  });
+
+  assert.equal(outcome.status, 'sent');
+  assert.equal(relay.length, 1);
+  const mail = relay[0];
+  assert.equal(mail.to, 'board@trello.example');
+  assert.ok(mail.attachments, 'the file rides the board email');
+  assert.equal(mail.attachments[0].name, 'letter.docx');
+  assert.equal(mail.attachments[0].contentType, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(mail.attachments[0].content, Buffer.from('PDFBYTES').toString('base64'));
+  assert.match(mail.text, /### Attachment/);
+  assert.match(mail.text, /letter\.docx/);
+  assert.match(mail.text, /object\/sign/);
+});
+
+test('trello forwarding still delivers the card when the file cannot ride along', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-trello-nofile-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  const relay = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/storage/v1/object/sign/')) {
+      return jsonResponse({ signedURL: '/object/sign/support-attachments/DOC-2/scan.pdf?token=abc' });
+    }
+    if (url.includes('/storage/v1/object/support-attachments/')) {
+      return new Response('storage exploded', { status: 500 });
+    }
+    if (url.includes('/functions/v1/support-confirmation')) {
+      relay.push(JSON.parse(options.body));
+      return jsonResponse({ messageId: 'msg-2' });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+      TRELLO_BOARD_EMAIL: 'board@trello.example',
+    },
+  });
+
+  const outcome = await service.forwardCardToTrello({
+    ticketId: 'DDISA-20261127-TEST02',
+    submittedAt: '2026-11-27T10:00:00.000Z',
+    fullName: 'Test Person',
+    email: 'person@example.org',
+    organisation: 'Test Organisation',
+    country: 'Uganda',
+    organisationType: 'CBO',
+    supportType: 'Data',
+    goal: 'Data work',
+    description: 'Please help with our data.',
+    triedSoFar: '',
+    source: 'DDISA web support form',
+    status: 'Received',
+    attachment: { filename: 'scan.pdf', storagePath: 'DDISA-20261127-TEST02/scan.pdf' },
+  });
+
+  assert.equal(outcome.status, 'sent', 'the card still lands on the board');
+  assert.equal(relay.length, 1);
+  assert.equal(relay[0].attachments, undefined, 'no file attached when storage fails');
+  assert.match(relay[0].text, /scan\.pdf/);
+  assert.match(relay[0].text, /object\/sign/, 'the signed link is still in the card');
+});

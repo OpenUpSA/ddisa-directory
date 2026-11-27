@@ -75,7 +75,7 @@ Environment variables**:
 | `SUPABASE_URL` | build + functions | Project URL (Supabase → Settings → API) |
 | `SUPABASE_ANON_KEY` | build → `config.js` | Public read key for the browser |
 | `SUPABASE_SERVICE_ROLE_KEY` | functions only | Server-side writes; never shipped to the browser |
-| `TRELLO_BOARD_EMAIL` | functions + server | Trello list's "Upload by email" address — forwards support tickets and collaboration requests with no API keys |
+| `TRELLO_BOARD_EMAIL` | functions + server | Trello list's "Upload by email" address — forwards support tickets (attachments ride the email; cards also get a 7-day download link) and collaboration requests with no API keys |
 
 Trigger a deploy so the build injects the anon key into `config.js`. Then run
 `npm run upload:assets` once from your machine so the seeded
