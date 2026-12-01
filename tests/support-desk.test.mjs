@@ -768,6 +768,102 @@ test('trello forwarding carries the ticket attachment and a signed link', async 
   assert.match(mail.text, /object\/sign/);
 });
 
+test('confirmation email carries the requester attachment when storage has it', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-confirmation-attachment-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  const relay = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/storage/v1/object/support-attachments/')) {
+      return new Response(Buffer.from('IMAGEBYTES'), { status: 200 });
+    }
+    if (url.includes('/functions/v1/support-confirmation')) {
+      relay.push(JSON.parse(options.body));
+      return jsonResponse({ messageId: 'msg-1' });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+    },
+  });
+
+  const outcome = await service.sendConfirmationEmail({
+    ticketId: 'DDISA-20261201-TEST01',
+    fullName: 'Test Person',
+    organisation: 'Test Organisation',
+    supportType: 'Data',
+    submittedAt: '2026-12-01T10:00:00.000Z',
+    description: 'Please help with our data.',
+    attachment: { filename: 'photo.png', storagePath: 'DDISA-20261201-TEST01/photo.png' },
+  });
+
+  assert.equal(outcome.status, 'sent');
+  assert.equal(relay.length, 1);
+  assert.ok(relay[0].attachments, 'the file rides the confirmation email');
+  assert.equal(relay[0].attachments[0].name, 'photo.png');
+  assert.equal(relay[0].attachments[0].contentType, 'image/png');
+  assert.equal(relay[0].attachments[0].content, Buffer.from('IMAGEBYTES').toString('base64'));
+});
+
+test('confirmation email still sends when storage cannot be read', async (context) => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-confirmation-no-storage-test-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+
+  const relay = [];
+  const fetchImpl = async (input, options = {}) => {
+    const url = String(input);
+    if (url.includes('/storage/v1/object/support-attachments/')) {
+      return new Response('boom', { status: 500 });
+    }
+    if (url.includes('/functions/v1/support-confirmation')) {
+      relay.push(JSON.parse(options.body));
+      return jsonResponse({ messageId: 'msg-1' });
+    }
+    return jsonResponse([]);
+  };
+  const service = new SupportDeskService({
+    root: directory,
+    fetchImpl,
+    env: {
+      SUPPORT_DESK_MODE: 'production',
+      SUPABASE_URL: 'https://project.supabase.example',
+      SUPABASE_SERVICE_ROLE_KEY: 'server-only-key',
+    },
+  });
+
+  const outcome = await service.sendConfirmationEmail({
+    ticketId: 'DDISA-20261201-TEST02',
+    fullName: 'Test Person',
+    organisation: 'Test Organisation',
+    supportType: 'Data',
+    submittedAt: '2026-12-01T10:00:00.000Z',
+    description: 'Please help with our data.',
+    attachment: { filename: 'photo.png', storagePath: 'DDISA-20261201-TEST02/photo.png' },
+  });
+
+  assert.equal(outcome.status, 'sent');
+  assert.equal(relay.length, 1);
+  assert.equal(relay[0].attachments, undefined, 'no file, but the mail still went');
+});
+
+test('the edge relay sends Brevo its singular `attachment` field', async () => {
+  // Brevo ignores unknown keys and answers 200: with only the plural
+  // `attachments` key the mail went out with no file (2026-12 investigation).
+  const source = await readFile(
+    new URL('../supabase/functions/support-confirmation/index.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /body\.attachment = attachments\.map/);
+  assert.match(source, /body\.attachments = attachments;/);
+});
+
 test('trello forwarding still delivers the card when the file cannot ride along', async (context) => {
   const directory = await mkdtemp(resolve(tmpdir(), 'ddisa-trello-nofile-test-'));
   context.after(() => rm(directory, { recursive: true, force: true }));

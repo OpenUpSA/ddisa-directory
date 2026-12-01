@@ -600,7 +600,6 @@ export class SupportDeskService {
     if (!boardEmail) return { status: 'not configured' };
     const card = buildTrelloCard(record);
     let desc = card.desc;
-    let attachment = null;
     if (record.attachment?.storagePath) {
       const filename = record.attachment.filename || 'attachment';
       let link = '';
@@ -608,19 +607,11 @@ export class SupportDeskService {
         link = await this.signObjectUrl(record.attachment.storagePath, 604_800);
       } catch { link = ''; }
       desc = `${desc}\n\n### Attachment\n- ${filename}${link ? `\n${link}` : ' (download from the support admin console)'}`;
-      try {
-        const base64 = await this.downloadObjectBase64(record.attachment.storagePath);
-        // Brevo/edge payloads are bounded: skip the file (link already in
-        // desc) rather than fail the forward for oversized attachments.
-        if (base64.length <= 14_000_000) {
-          attachment = {
-            name: filename,
-            contentType: attachmentContentType(filename),
-            content: base64,
-          };
-        }
-      } catch { /* the signed link in desc already covers the file */ }
     }
+    // The file rides the board email (Trello turns mail attachments into
+    // card attachments). Null when absent, oversized or storage is
+    // unreachable — the signed link in desc already covers those cases.
+    const attachment = await this.emailAttachmentFor(record);
     try {
       return await this.sendRelayEmail({
         to: boardEmail,
@@ -643,6 +634,9 @@ export class SupportDeskService {
 
   async sendConfirmationEmail(record) {
     const email = buildConfirmationEmail(record);
+    // The requester gets their own file back with the receipt when it fits
+    // the relay bound; a storage failure never blocks the confirmation.
+    const attachment = await this.emailAttachmentFor(record);
     try {
       // Confirmation email goes through the `support-confirmation` Supabase
       // Edge Function (Brevo relay — script in
@@ -662,6 +656,7 @@ export class SupportDeskService {
             subject: email.subject,
             text: email.text,
             html: email.html,
+            ...(attachment ? { attachments: [attachment] } : {}),
           }),
           signal: AbortSignal.timeout(20_000),
         },
@@ -1018,6 +1013,24 @@ export class SupportDeskService {
     );
     if (!response.ok) throw new Error(`Storage download returned ${response.status}.`);
     return Buffer.from(await response.arrayBuffer()).toString('base64');
+  }
+
+  /**
+   * File payload for an outbound email (requester confirmation or Trello
+   * board forward): downloads the stored attachment for the relay, or
+   * returns null when there is no file, storage is unreachable, or the
+   * base64 would exceed the relay's 14 MB bound (link-only fallback).
+   */
+  async emailAttachmentFor(record) {
+    if (!record.attachment?.storagePath) return null;
+    try {
+      const base64 = await this.downloadObjectBase64(record.attachment.storagePath);
+      if (base64.length > 14_000_000) return null;
+      const name = record.attachment.filename || 'attachment';
+      return { name, contentType: attachmentContentType(name), content: base64 };
+    } catch {
+      return null;
+    }
   }
 
   /**

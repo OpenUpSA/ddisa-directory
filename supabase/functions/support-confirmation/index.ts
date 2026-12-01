@@ -70,7 +70,7 @@ Deno.serve(async (req: Request) => {
   const text = String(payload?.text ?? "");
   const html = String(payload?.html ?? "");
 
-  // Optional file attachments (base64) — forwarded to Brevo as-is.
+  // Optional file attachments (base64) — mapped onto Brevo's fields below.
   const attachments: { name: string; contentType: string; content: string }[] = [];
   for (const item of (Array.isArray(payload?.attachments) ? payload.attachments : []).slice(0, 5)) {
     const entry = item as Record<string, unknown>;
@@ -108,7 +108,17 @@ Deno.serve(async (req: Request) => {
     textContent: text,
   };
   if (html) body.htmlContent = html;
-  if (attachments.length) body.attachments = attachments;
+  // Brevo's sendTransacEmail spec documents this field as `attachment`
+  // (singular — developers.brevo.com/openapi/email-api.json). Sending only
+  // the plural `attachments` key is silently ignored: the API answers 200
+  // and the mail goes out with no file attached, which is how attachments
+  // went missing on confirmations and the Trello board forward. Send both
+  // keys (spec shape for the singular one) so the file rides whichever
+  // name the deployed API honours.
+  if (attachments.length) {
+    body.attachment = attachments.map(({ name, content }) => ({ name, content }));
+    body.attachments = attachments;
+  }
   if (replyTo) body.replyTo = { email: replyTo };
 
   try {
